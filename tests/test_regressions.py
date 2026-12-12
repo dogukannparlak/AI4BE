@@ -5,9 +5,9 @@ import unittest
 
 import numpy as np
 
-from ai4be.data import load_dataset
-from ai4be.search import CopyingSingleGA, feature_selection
-from ai4be.storage import RunStore
+from ai4be.modeling.data import load_dataset
+from ai4be.experiments.search import CopyingSingleGA, feature_selection
+from ai4be.experiments.storage import RunStore
 
 
 class ProjectRegressions(unittest.TestCase):
@@ -44,8 +44,8 @@ class ProjectRegressions(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)
             store = RunStore(path, {"folds": 3})
-            store.write("part1/EUI/LR/GA", {"metrics": [{"r2": .5}], "curve": [{"value": .5}]})
+            store.write("hyperparameter_tuning/EUI/LR/GA", {"metrics": [{"r2": .5}], "curve": [{"value": .5}]})
             resumed = RunStore(path, {"folds": 3}, resume=True)
-            self.assertIn("curve", resumed.read("part1/EUI/LR/GA"))
+            self.assertIn("curve", resumed.read("hyperparameter_tuning/EUI/LR/GA"))
             with self.assertRaises(ValueError):
                 RunStore(path, {"folds": 5}, resume=True)

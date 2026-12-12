@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit
 
-from .config import DATA_SOURCE, SEED, TARGETS
+from ..config import DATA_SOURCE, SEED, TARGETS
 
 
 def read_arff(path: Path) -> tuple[pd.DataFrame, str]:

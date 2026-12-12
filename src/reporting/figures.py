@@ -6,8 +6,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from .config import RUNS
-
 COLORS = {"Baseline": "#555555", "OPTUNA": "#A35C00", "GA": "#276FBF", "PSO": "#9A2850",
           "COA": "#19776C", "EP": "#6345A2", "BSOA": "#526022"}
 
@@ -72,46 +70,33 @@ def _diagnostics(rows, target, model, method, oe_unit, path, formats):
 
 def generate_figures(directory, output=None):
     directory = directory.resolve()
-    output = output or directory / "Report_Figures"
+    output = output or directory / "figures"
     settings = json.loads((directory / "run_settings.json").read_text(encoding="utf-8"))
     output.mkdir(parents=True, exist_ok=True)
     formats = ("png", "svg")
     paths = []
-    if (directory / "convergence.csv").exists():
-        curves = pd.read_csv(directory / "convergence.csv")
-        metrics = pd.read_csv(directory / "part1_metrics.csv")
-        predictions = pd.read_csv(directory / "part1_predictions.csv")
+    if (directory / "hyperparameter_tuning_convergence.csv").exists():
+        curves = pd.read_csv(directory / "hyperparameter_tuning_convergence.csv")
+        metrics = pd.read_csv(directory / "hyperparameter_tuning_metrics.csv")
+        predictions = pd.read_csv(directory / "test_predictions.csv")
         for (target, model), rows in curves.groupby(["target", "model"]):
-            path = output / f"part1_convergence_{target}_{model}"
+            path = output / f"hyperparameter_tuning_convergence_{target.lower()}_{model.lower()}"
             _convergence(rows, "best_cv_r2", f"{target} / {model} hyperparameter search", path, formats)
             paths.append(path.with_suffix(".png"))
             group = metrics.loc[(metrics.target == target) & (metrics.model == model)]
             method = best_by_cv(group).iloc[0].optimizer
             mask = ((predictions.target == target) & (predictions.model == model)
                     & predictions.optimizer.isin(["Baseline", method]))
-            path = output / f"part1_diagnostics_{target}_{model}"
+            path = output / f"test_diagnostics_{target.lower()}_{model.lower()}"
             _diagnostics(predictions.loc[mask], target, model, method, settings["oe_unit"], path, formats)
             paths.append(path.with_suffix(".png"))
-    if (directory / "part2_convergence.csv").exists():
-        curves = pd.read_csv(directory / "part2_convergence.csv")
+    if (directory / "feature_selection_convergence.csv").exists():
+        curves = pd.read_csv(directory / "feature_selection_convergence.csv")
         for target, rows in curves.groupby("target"):
-            path = output / f"part2_convergence_{target}"
+            path = output / f"feature_selection_convergence_{target.lower()}"
             _convergence(rows, "best_fitness", f"{target} feature selection", path, formats)
             paths.append(path.with_suffix(".png"))
     if not paths:
         raise ValueError(f"No completed experiments to plot in {directory}")
     return paths
 
-
-def main():
-    import argparse
-    from pathlib import Path
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results", type=Path, default=RUNS / "grouped")
-    parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
-    try:
-        paths = generate_figures(args.results, args.output)
-    except (FileNotFoundError, ValueError) as error:
-        parser.exit(2, f"{error}\n")
-    print(f"Generated {len(paths)} PNG and {len(paths)} SVG figures in {paths[0].parent}")

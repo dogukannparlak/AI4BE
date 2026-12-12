@@ -9,6 +9,6 @@ if [[ ! -x "$env_dir/bin/python" ]]; then
     "$python_bin" -m venv "$env_dir"
 fi
 "$env_dir/bin/python" -m ensurepip --upgrade
-"$env_dir/bin/python" -m pip install --disable-pip-version-check --retries 1 -r requirements.txt
+"$env_dir/bin/python" -m pip install --disable-pip-version-check --retries 1 -e .
 "$env_dir/bin/python" -m pip check
 "$env_dir/bin/python" -c 'import docx, m5py, matplotlib, mealpy, numpy, optuna, pandas, scipy, sklearn; print("AI4BE environment ready")'

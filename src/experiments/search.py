@@ -1,17 +1,17 @@
 """Seeded hyperparameter and feature subset searches."""
 from dataclasses import dataclass
+from importlib import import_module
 import json
 from time import perf_counter
 
 from mealpy import FloatVar
 from mealpy.evolutionary_based import EP, GA
-from mealpy.human_based import BSO
 from mealpy.swarm_based import COA, PSO
 import numpy as np
 import optuna
 
-from .config import RF_SELECTOR, SEED
-from .models import score_cv
+from ..config import BSOA_IMPLEMENTATIONS, RF_SELECTOR, SEED
+from ..modeling.models import score_cv
 
 
 class CopyingSingleGA(GA.SingleGA):
@@ -23,7 +23,29 @@ class CopyingSingleGA(GA.SingleGA):
 
 
 OPTIMIZERS = {"GA": CopyingSingleGA, "PSO": PSO.OriginalPSO, "COA": COA.OriginalCOA,
-              "EP": EP.OriginalEP, "BSOA": BSO.OriginalBSO}
+              "EP": EP.OriginalEP}
+
+
+def optimizer_class_paths(bsoa_implementation):
+    classes = {method: f"{cls.__module__}.{cls.__name__}" for method, cls in OPTIMIZERS.items()}
+    classes["BSOA"] = BSOA_IMPLEMENTATIONS[bsoa_implementation]
+    classes["OPTUNA"] = "optuna.samplers.TPESampler"
+    return classes
+
+
+def resolve_bsoa(mode):
+    path = BSOA_IMPLEMENTATIONS[mode]
+    module, _, name = path.rpartition(".")
+    try:
+        return getattr(import_module(module), name)
+    except (ModuleNotFoundError, AttributeError) as error:
+        if isinstance(error, ModuleNotFoundError) and error.name != module:
+            raise
+        raise ValueError(
+            f"Group 12 BSOA implementation {path} is unavailable. "
+            "Use the course implementation, or select --bsoa-implementation brain-storm "
+            "only if confirmed by the instructor. Use --quick to check the workflow."
+        ) from error
 
 
 def decode(z: np.ndarray, model: str) -> dict:
@@ -61,7 +83,8 @@ class SearchResult:
     seconds: float
 
 
-def _run_search(method, iterations, population, limits, decode_choice, score_choice, direction, suggest=None):
+def _run_search(method, iterations, population, limits, decode_choice, score_choice, direction,
+                suggest=None, bsoa_implementation="assigned"):
     start = perf_counter()
     cache = {}
     calls = 0
@@ -90,8 +113,11 @@ def _run_search(method, iterations, population, limits, decode_choice, score_cho
         study.optimize(objective, n_trials=iterations, callbacks=[record], show_progress_bar=False)
         choice, reported = study.best_params, study.best_value
     else:
-        options = {"BSOA": {"m_clusters": 2}, "GA": {"selection": "tournament", "k_way": .2}}
-        optimizer = OPTIMIZERS[method](epoch=iterations, pop_size=population, **options.get(method, {}))
+        optimizer_class = resolve_bsoa(bsoa_implementation) if method == "BSOA" else OPTIMIZERS[method]
+        options = {"selection": "tournament", "k_way": .2} if method == "GA" else {}
+        if method == "BSOA" and bsoa_implementation == "brain-storm":
+            options["m_clusters"] = 2
+        optimizer = optimizer_class(epoch=iterations, pop_size=population, **options)
         low, high = limits
         problem = {"bounds": FloatVar(lb=low, ub=high, name="candidate"),
                    "minmax": "max" if direction == "maximize" else "min",
@@ -115,7 +141,7 @@ def _run_search(method, iterations, population, limits, decode_choice, score_cho
     return SearchResult(choice, verified, history, calls, len(cache), perf_counter() - start)
 
 
-def hyperparameters(data, model, method, iterations, population):
+def hyperparameters(data, model, method, iterations, population, bsoa_implementation="assigned"):
     X, y = data.rows("training")
 
     def suggest(trial):
@@ -131,10 +157,11 @@ def hyperparameters(data, model, method, iterations, population):
                 "max_features": trial.suggest_float("max_features", .3, 1.)}
 
     return _run_search(method, iterations, population, bounds(model), lambda z: decode(z, model),
-                       lambda params: score_cv(model, params, X, y, data.folds), "maximize", suggest)
+                       lambda params: score_cv(model, params, X, y, data.folds), "maximize",
+                       suggest, bsoa_implementation)
 
 
-def feature_selection(data, method, iterations, population):
+def feature_selection(data, method, iterations, population, bsoa_implementation="assigned"):
     X, y = data.rows("training")
     names = tuple(X.columns)
 
@@ -149,4 +176,4 @@ def feature_selection(data, method, iterations, population):
         return .9 * (1 - r2) + .1 * len(cols) / len(names)
 
     return _run_search(method, iterations, population, ([0.] * len(names), [1.] * len(names)),
-                       features, fitness, "minimize")
+                       features, fitness, "minimize", bsoa_implementation=bsoa_implementation)

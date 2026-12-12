@@ -10,17 +10,22 @@ from tempfile import NamedTemporaryFile
 
 import pandas as pd
 
-from .config import DATA_SOURCE, ROOT, SEED
-from .data import dataset_summary, split_tables
+from ..config import ASSIGNED_OPTIMIZERS, BSOA_IMPLEMENTATIONS, DATA_SOURCE, GROUP_NUMBER, ROOT, SEED, SOURCE
+from ..modeling.data import dataset_summary, split_tables
+from .search import optimizer_class_paths
 
 
-def run_settings(iterations, population, folds, oe_unit, quick):
-    modules = ("config", "data", "models", "search", "experiments", "storage")
-    inputs = [*(ROOT / "ai4be" / f"{mod}.py" for mod in modules), ROOT / "requirements.txt",
-              DATA_SOURCE / "eui.arff", DATA_SOURCE / "oe.arff"]
+def run_settings(iterations, population, folds, oe_unit, quick, bsoa_implementation):
+    modules = [SOURCE / "config.py", *sorted((SOURCE / "modeling").glob("*.py")),
+               *sorted((SOURCE / "experiments").glob("*.py"))]
+    inputs = [*modules, ROOT / "requirements.txt", DATA_SOURCE / "eui.arff", DATA_SOURCE / "oe.arff"]
     return {
         "iterations": iterations, "population": population, "folds": folds,
         "oe_unit": oe_unit, "quick": quick, "seed": SEED, "python": platform.python_version(),
+        "group_number": GROUP_NUMBER, "bsoa_implementation": bsoa_implementation,
+        "bsoa_class": BSOA_IMPLEMENTATIONS[bsoa_implementation],
+        "assigned_optimizers": ASSIGNED_OPTIMIZERS,
+        "optimizer_classes": optimizer_class_paths(bsoa_implementation),
         "packages": {name: version(name) for name in
                      ("numpy", "pandas", "scikit-learn", "scipy", "mealpy", "optuna", "m5py")},
         "source_sha256": {str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()

@@ -1,16 +1,15 @@
 """Build the Word experiment report and student-number submission ZIP."""
-import argparse
 import csv
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .config import DATA_SOURCE, FULL_ITERATIONS, MODELS, ROOT, RUNS, TARGETS
-from .data import load_dataset, split_tables
-from .experiments import expected_keys
+from ..config import DATA_SOURCE, FULL_ITERATIONS, MODELS, ROOT, SOURCE, TARGETS
+from ..modeling.data import load_dataset, split_tables
+from ..experiments.runner import expected_keys
 from .figures import best_by_cv, generate_figures, units
-from .storage import RunStore, run_settings
+from ..experiments.storage import RunStore, run_settings
 
 
 def _table(doc, headers, rows):
@@ -40,12 +39,13 @@ def _build_report(path, store, tables, assignments, figures, members):
         section.top_margin = section.bottom_margin = Inches(1)
         section.left_margin = section.right_margin = Inches(1)
 
-    doc.add_heading("Building Energy Prediction", 0)
-    doc.add_paragraph("CSE443 / CE471, Assignment 1")
+    doc.add_heading("AI4BE Building Energy Prediction", 0)
+    doc.add_paragraph("AI for Built Environments, CSE443 / CE471, Assignment 1")
+    doc.add_paragraph(f"Group {store.settings['group_number']}")
     for number, name in members:
         doc.add_paragraph(f"{name}, {number}")
-    metrics = tables["part1_metrics"]
-    selection = tables["part2_feature_selection"]
+    metrics = tables["hyperparameter_tuning_metrics"]
+    selection = tables["feature_selection_metrics"]
     doc.add_heading("1. Introduction and objectives", 1)
     doc.add_paragraph("Predict EUI and OE separately using Ridge linear regression (LR), an M5 Prime "
                       "model tree (M5P) and Random Forest (RF). Compare default settings, tuned "
@@ -104,7 +104,7 @@ def _build_report(path, store, tables, assignments, figures, members):
                            for k, v in json.loads(x.best_params).items())) for x in rows.itertuples()))
         _table(doc, ("Method", "Test R²", "MAE", "RMSE", "MAPE %"),
                ((x.optimizer, *_metrics(x, "test")) for x in rows.itertuples()))
-        doc.add_picture(str(figures / f"part1_convergence_{target}_{model}.png"), width=Inches(6.3))
+        doc.add_picture(str(figures / f"hyperparameter_tuning_convergence_{target.lower()}_{model.lower()}.png"), width=Inches(6.3))
 
     doc.add_heading("5. Feature selection", 1)
     doc.add_paragraph("RF with 25 trees scores each candidate subset. Fitness minimizes "
@@ -120,12 +120,15 @@ def _build_report(path, store, tables, assignments, figures, members):
                  f"{x.cv_rmse:,.4g}", f"{x.fitness:.5f}") for x in selectors.itertuples()))
         for row in selectors.itertuples():
             doc.add_paragraph(f"{row.optimizer} — {', '.join(json.loads(row.selected_features))}.")
-        doc.add_picture(str(figures / f"part2_convergence_{target}.png"), width=Inches(6.3))
+        doc.add_picture(str(figures / f"feature_selection_convergence_{target.lower()}.png"), width=Inches(6.3))
         _table(doc, ("Method", "Model", "Inputs", "Test R²", "MAE", "RMSE", "MAPE %"),
                ((x.optimizer, x.evaluation_model, x.feature_set, *_metrics(x, "test"))
                 for x in rows.loc[rows.feature_set != "selector"].itertuples()))
 
     doc.add_heading("6. Metaheuristic comparison", 1)
+    _table(doc, ("Method", "Group assignment", "Implemented class"),
+           [(method, assigned, settings["optimizer_classes"][method])
+            for method, assigned in settings["assigned_optimizers"].items()])
     for target in TARGETS:
         rows = tuned.loc[tuned.target == target].groupby("optimizer")
         doc.add_heading(target, 2)
@@ -146,7 +149,7 @@ def _build_report(path, store, tables, assignments, figures, members):
             winner = best_by_cv(group).iloc[0]
             delta = winner.test_r2 - baseline.test_r2
             improvements.append(delta > 0)
-            predictions = tables["part1_predictions"]
+            predictions = tables["test_predictions"]
             rows = predictions.loc[(predictions.target == target) & (predictions.model == model)
                                    & (predictions.optimizer == winner.optimizer)]
             mean_error = float(rows.residual.mean())
@@ -157,7 +160,7 @@ def _build_report(path, store, tables, assignments, figures, members):
                               f"Mean residual {mean_error:,.4g} indicates average {direction}. "
                               f"The largest absolute residual was {abs(worst.residual):,.4g} "
                               f"at an actual value of {worst.actual:,.4g}.")
-            doc.add_picture(str(figures / f"part1_diagnostics_{target}_{model}.png"), width=Inches(6.3))
+            doc.add_picture(str(figures / f"test_diagnostics_{target.lower()}_{model.lower()}.png"), width=Inches(6.3))
 
     doc.add_heading("8. Conclusion", 1)
     doc.add_paragraph(f"CV-selected tuning improved held-out R² in {sum(improvements)} of "
@@ -183,54 +186,46 @@ def read_members(path):
     return members
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--results", type=Path, default=RUNS / "grouped")
-    parser.add_argument("--output", type=Path, default=ROOT / "submission")
-    parser.add_argument("--members", type=Path, default=ROOT / "config" / "submission-members.csv")
-    args = parser.parse_args()
-    try:
-        store = RunStore(args.results)
-        if store.settings["quick"] or store.settings["iterations"] != FULL_ITERATIONS:
-            raise ValueError(f"Submission requires a complete {FULL_ITERATIONS}-iteration run.")
-        missing = expected_keys() - store.keys()
-        if missing:
-            raise ValueError(f"Run is missing {len(missing)} experiment units. Example: {min(missing)}")
-        settings = store.settings
-        current = run_settings(settings["iterations"], settings["population"], settings["folds"],
-                               settings["oe_unit"], settings["quick"])
-        if current != settings:
-            raise ValueError("Current experiment code, data or versions differ from the saved run.")
-        datasets = [load_dataset(target, settings["folds"], settings["oe_unit"]) for target in TARGETS]
-        members = read_members(args.members)
-        tables = store.export(datasets)
-    except (FileNotFoundError, ValueError) as error:
-        parser.exit(2, f"{error}\n")
+def build_submission(results: Path, output: Path, members_file: Path) -> Path:
+    store = RunStore(results)
+    if store.settings["quick"] or store.settings["iterations"] != FULL_ITERATIONS:
+        raise ValueError(f"Submission requires a complete {FULL_ITERATIONS}-iteration run.")
+    missing = expected_keys() - store.keys()
+    if missing:
+        raise ValueError(f"Run is missing {len(missing)} experiment units. Example: {min(missing)}")
+    settings = store.settings
+    current = run_settings(settings["iterations"], settings["population"], settings["folds"],
+                           settings["oe_unit"], settings["quick"], settings["bsoa_implementation"])
+    if current != settings:
+        raise ValueError("Current experiment code, data or versions differ from the saved run.")
+    datasets = [load_dataset(target, settings["folds"], settings["oe_unit"]) for target in TARGETS]
+    members = read_members(members_file)
+    tables = store.export(datasets)
 
-    args.output.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=args.output) as staging:
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output) as staging:
         stage = Path(staging)
         figures = stage / "figures"
-        generate_figures(args.results, figures)
+        generate_figures(results, figures)
         _, assignments = split_tables(datasets)
         report = stage / "AI4BE_Assignment_1.docx"
         _build_report(report, store, tables, assignments, figures, members)
         archive = stage / ("_".join(number for number, _ in members) + ".zip")
-        files = [ROOT / name for name in ("part1.py", "rerun_oe_ga_only.py", "generate_report_figures.py",
-                                         "build_submission.py", "requirements.txt", "README.md", "README.tr.md",
+        files = [ROOT / name for name in ("pyproject.toml", "requirements.txt", "README.md", "README.tr.md",
                                          "CHANGELOG.md", "VERSION", "scripts/setup.sh",
+                                         "scripts/benchmark_runtime.py",
                                          "config/submission-members.example.csv")]
         files += [DATA_SOURCE / name for name in ("eui.arff", "oe.arff",
                                                    "BIM-Based Dataset for ML Energy Prediction.xlsx")]
         files += sorted((ROOT / "docs").glob("*.md"))
-        files += sorted((ROOT / "ai4be").glob("*.py")) + sorted((ROOT / "tests").glob("*.py"))
+        files += sorted(SOURCE.rglob("*.py")) + sorted((ROOT / "tests").glob("*.py"))
         with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
             package.write(report, report.name)
             for path in files:
                 package.write(path, path.relative_to(ROOT))
-            exports = [args.results / f"{name}.csv" for name in sorted(tables)]
-            for path in [*exports, args.results / "run_settings.json"]:
+            exports = [results / f"{name}.csv" for name in sorted(tables)]
+            for path in [*exports, results / "run_settings.json"]:
                 package.write(path, f"runs/grouped/{path.name}")
-        report.replace(args.output / report.name)
-        archive.replace(args.output / archive.name)
-    print(f"Submission: {args.output / archive.name}")
+        report.replace(output / report.name)
+        archive.replace(output / archive.name)
+    return output / archive.name

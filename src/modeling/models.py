@@ -10,7 +10,7 @@ from sklearn.model_selection import cross_val_predict, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .config import SEED
+from ..config import SEED
 
 
 class M5PRegressor(RegressorMixin, BaseEstimator):

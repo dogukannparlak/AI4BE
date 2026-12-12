@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- Local ten-iteration runtime benchmark with a JSON timing estimate (`scripts/benchmark_runtime.py`).
+- Ten-iteration Colab benchmark mode and a Drive timing estimate.
+- English and Turkish getting-started guides for local and Colab workflows.
+
+### Changed
+
+- Applied the AI4BE project name consistently across the documentation, Colab notebook and generated report.
+- Adopted the Python `src/` package layout with distinct modeling, experiment and reporting modules.
+- Replaced numbered script and result names with descriptive commands and artifact names.
+
+### Fixed
+
+- Recorded the Group 12 algorithm assignments and actual optimizer classes separately in the local configuration, run settings, results and report.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
